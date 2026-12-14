@@ -258,11 +258,18 @@ namespace PoliNorError.Extensions.DependencyInjection
 		/// <c>Singleton</c> — built once against the root provider, so every service in the chain
 		/// must be singleton-compatible. Build-time <c>Transient</c> pieces are accepted but become
 		/// rooted — fine for stateless builders/configurators, wrong for stateful services. A
-		/// <c>Scoped</c> link in the chain throws at registration and again at the first resolve.
+		/// <c>Scoped</c> link in the chain (including a direct builder or configurator constructor
+		/// parameter) throws at registration and again at the first resolve.
 		/// </description></item>
 		/// </list>
 		/// <para>
 		/// When in doubt, keep the default: <c>Transient</c>.
+		/// </para>
+		/// <para>
+		/// This guard is best-effort: it inspects the builder, its configurator (including
+		/// intermediate base classes) and their direct constructor parameters, but does not walk
+		/// the whole dependency graph. <see cref="ServiceProviderOptions.ValidateScopes"/> remains
+		/// the authoritative defence against lifetime mistakes.
 		/// </para>
 		/// </remarks>
 		/// <exception cref="InvalidOperationException">
@@ -279,7 +286,7 @@ namespace PoliNorError.Extensions.DependencyInjection
 		/// <c>Resolving keyed policy '{key}' (lifetime: {lifetime}) failed:</c>.
 		/// </exception>
 		/// <typeparam name="TBuilder">
-		/// The builder type whose <see cref="IPolicyBuilder{TBuilder}.Build"/> result this policy wraps.
+		/// The builder type that produces the policy this keyed registration wraps.
 		/// Must implement <see cref="IPolicyBuilder{TBuilder}"/>.
 		/// </typeparam>
 		/// <param name="services">The <see cref="IServiceCollection"/> to add the service to.</param>
@@ -296,29 +303,12 @@ namespace PoliNorError.Extensions.DependencyInjection
 			if (string.IsNullOrWhiteSpace(key))
 				throw new ArgumentException("Key must be a non-empty, non-whitespace string.", nameof(key));
 
-			Type[]? chainDependencies = lifetime == ServiceLifetime.Singleton
-				? KeyedPolicyLifetimeGuard.GetDependencyTypes(typeof(TBuilder))
-				: null;
-
-			if (chainDependencies is not null)
-			{
-				KeyedPolicyLifetimeGuard.ValidateOrThrow(services, key, lifetime, chainDependencies);
-			}
-
-			services.Add(new ServiceDescriptor(
+			services.Add(KeyedPolicyRegistration.CreateDescriptor<TBuilder>(
+				services,
 				typeof(IPolicy),
 				key,
-				(sp, _) => KeyedPolicyLifetimeGuard.Invoke(key, lifetime, () =>
-				{
-					if (chainDependencies is not null)
-					{
-						KeyedPolicyLifetimeGuard.ValidateOrThrow(services, key, lifetime, chainDependencies);
-					}
-
-					return new KeyedProxyPolicy(
-						sp.GetRequiredService<IPolicy<TBuilder>>());
-				}),
-				lifetime));
+				lifetime,
+				sp => new KeyedProxyPolicy(sp.GetRequiredService<IPolicy<TBuilder>>())));
 
 			return services;
 		}

@@ -285,4 +285,57 @@ namespace PoliNorError.Extensions.DependencyInjection.Tests
 			return new TestPolicy("ThirdPolicy");
 		}
 	}
+
+	// Configurator behind an intermediate base class.
+	public class IntermediateConfigurator : PolicyConfigurator<RetryPolicy>
+	{
+		public override void Configure(RetryPolicy policy) { }
+	}
+
+	public abstract class IntermediatePolicyBuilderBase
+		: PolicyBuilder<RetryPolicy, IntermediateConfigurator, IntermediateBuilder>
+	{
+	}
+
+	public class IntermediateBuilder : IntermediatePolicyBuilderBase
+	{
+		protected override RetryPolicy CreatePolicy()
+		{
+			var policy = new RetryPolicy(1);
+			policy.WithPolicyName("IntermediatePolicy");
+			return policy;
+		}
+	}
+
+	// Stateful configurator used to prove a shared builder never captures a scoped configurator.
+	public class TrackingConfigurator : PolicyConfigurator<RetryPolicy>
+	{
+		private static int _instanceCounter;
+
+		public int InstanceId { get; } = Interlocked.Increment(ref _instanceCounter);
+
+		public List<RetryPolicy> ConfiguredPolicies { get; } = new();
+
+		public override void Configure(RetryPolicy policy)
+		{
+			ConfiguredPolicies.Add(policy);
+		}
+	}
+
+	public class TrackingBuilder : PolicyBuilder<RetryPolicy, TrackingConfigurator, TrackingBuilder>
+	{
+		// Both concurrent builds must reach CreatePolicy before either continues, so the build
+		// that runs after CreatePolicy is guaranteed to see a configurator already resolved by
+		// the other build when the builder stores it in a field.
+		private readonly Barrier _buildBarrier = new(2);
+
+		protected override RetryPolicy CreatePolicy()
+		{
+			_buildBarrier.SignalAndWait(TimeSpan.FromSeconds(10));
+
+			var policy = new RetryPolicy(1);
+			policy.WithPolicyName("TrackingPolicy");
+			return policy;
+		}
+	}
 }

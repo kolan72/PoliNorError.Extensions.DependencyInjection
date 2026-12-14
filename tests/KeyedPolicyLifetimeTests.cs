@@ -143,5 +143,88 @@ namespace PoliNorError.Extensions.DependencyInjection.Tests
 			Assert.That(ex!.Message, Does.Contain("root provider"));
 			Assert.That(ex.Message, Does.Contain("scoped service").IgnoreCase);
 		}
+
+		// -------------------------------------------------------------------------
+		// Builder constructor inspection
+		// -------------------------------------------------------------------------
+
+		[Test]
+		public void Should_ThrowAtRegistration_For_Singleton_BuilderKeyedPolicy_With_Scoped_BuilderConstructorDependency()
+		{
+			var services = new ServiceCollection();
+			services.AddTransient(typeof(IPolicy<>), typeof(ProxyPolicy<>));
+			services.AddTransient<IPolicyBuilder<TestPolicyBuilder>, TestPolicyBuilder>();
+			services.AddScoped<IPolicyBase, TestPolicy>();
+
+			var ex = Assert.Throws<InvalidOperationException>(() =>
+				services.AddKeyedPolicy<TestPolicyBuilder>("k", ServiceLifetime.Singleton));
+
+			Assert.That(ex!.Message, Does.Contain("IPolicyBase"));
+			Assert.That(ex.Message, Does.Contain("Scoped"));
+		}
+
+		[Test]
+		public void Should_Inspect_Configurator_Behind_IntermediateBaseClass()
+		{
+			var services = new ServiceCollection();
+			services.AddSingleton(typeof(IPolicy<>), typeof(ProxyPolicy<>));
+			services.AddSingleton<IPolicyBuilder<IntermediateBuilder>, IntermediateBuilder>();
+			services.AddScoped<IntermediateConfigurator>();
+
+			var ex = Assert.Throws<InvalidOperationException>(() =>
+				services.AddKeyedPolicy<IntermediateBuilder>("k", ServiceLifetime.Singleton));
+
+			Assert.That(ex!.Message, Does.Contain(nameof(IntermediateConfigurator)));
+		}
+
+		// -------------------------------------------------------------------------
+		// Stateless builder: each transient keyed policy uses its own scope's configurator
+		// -------------------------------------------------------------------------
+
+		[Test]
+		public void Should_Build_Each_Transient_KeyedPolicy_With_Its_Own_Scope_Configurator()
+		{
+			var services = new ServiceCollection();
+			services.AddSingleton<IPolicyBuilder<TrackingBuilder>, TrackingBuilder>();
+			services.AddTransient(typeof(IPolicy<>), typeof(ProxyPolicy<>));
+			services.AddScoped<TrackingConfigurator>();
+			services.AddKeyedPolicy<TrackingBuilder>("tracking", ServiceLifetime.Transient);
+
+			using var provider = services.BuildServiceProvider(
+				new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+
+			using var scope1 = provider.CreateScope();
+			using var scope2 = provider.CreateScope();
+
+			var configurator1 = scope1.ServiceProvider.GetRequiredService<TrackingConfigurator>();
+			var configurator2 = scope2.ServiceProvider.GetRequiredService<TrackingConfigurator>();
+
+			var resolve1 = Task.Run(() => scope1.ServiceProvider.GetRequiredKeyedService<IPolicy>("tracking"));
+			var resolve2 = Task.Run(() => scope2.ServiceProvider.GetRequiredKeyedService<IPolicy>("tracking"));
+			Task.WaitAll(resolve1, resolve2);
+
+			Assert.That(configurator1.ConfiguredPolicies, Has.Count.EqualTo(1),
+				"the first scope's configurator must configure exactly its own policy");
+			Assert.That(configurator2.ConfiguredPolicies, Has.Count.EqualTo(1),
+				"the second scope's configurator must configure exactly its own policy");
+			Assert.That(configurator1.InstanceId, Is.Not.EqualTo(configurator2.InstanceId));
+			Assert.That(configurator1.ConfiguredPolicies[0], Is.Not.SameAs(configurator2.ConfiguredPolicies[0]));
+		}
+
+		[Test]
+		public void Should_Not_DoubleWrap_GuardException()
+		{
+			var services = new ServiceCollection();
+			services.AddKeyedPolicy<SomePolicyBuilder>("k", ServiceLifetime.Singleton);
+			services.AddPoliNorError(Assembly.GetExecutingAssembly(), ServiceLifetime.Scoped);
+
+			using var provider = BuildValidatingProvider(services);
+
+			var ex = Assert.Throws<InvalidOperationException>(() =>
+				provider.GetRequiredKeyedService<IPolicy>("k"));
+
+			Assert.That(ex!.Message, Does.StartWith("Keyed policy '"));
+			Assert.That(ex.Message, Does.Not.Contain("Resolving keyed policy"));
+		}
 	}
 }

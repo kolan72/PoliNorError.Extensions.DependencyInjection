@@ -7,9 +7,18 @@ namespace PoliNorError.Extensions.DependencyInjection
 	/// Provides read-only access to a registry of policies.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// This interface is used to resolve policies that were registered via
 	/// <see cref="ResilienceServiceCollectionExtensions.AddPolicyRegistry"/>.
 	/// It provides a cleaner constructor signature when a consumer needs access to many policies.
+	/// </para>
+	/// <para>
+	/// The registry is registered with the same <see cref="Microsoft.Extensions.DependencyInjection.ServiceLifetime"/>
+	/// as the policies passed to <see cref="ResilienceServiceCollectionExtensions.AddPolicyRegistry"/>.
+	/// When that lifetime is <see cref="Microsoft.Extensions.DependencyInjection.ServiceLifetime.Scoped"/>,
+	/// resolve the registry from within an <see cref="Microsoft.Extensions.DependencyInjection.IServiceScope"/>
+	/// so it resolves policies from the correct scope.
+	/// </para>
 	/// </remarks>
 	public interface IPolicyRegistry
 	{

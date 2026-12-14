@@ -16,8 +16,8 @@
 	{
 		/// <summary>
 		/// Applies configuration to the specified <typeparamref name="TPolicy"/> instance.
-		/// Called by <see cref="PolicyBuilder{TPolicy,TConfigurator,TBuilder}.Build"/> after the
-		/// policy has been created.
+		/// Called by <see cref="PolicyBuilder{TPolicy,TConfigurator,TBuilder}"/> after the policy
+		/// has been created, once per build.
 		/// </summary>
 		/// <param name="policy">The policy instance to configure.</param>
 		public abstract void Configure(TPolicy policy);

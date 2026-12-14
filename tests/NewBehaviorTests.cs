@@ -14,26 +14,28 @@ namespace PoliNorError.Extensions.DependencyInjection.Tests
 		// -------------------------------------------------------------------------
 
 		[Test]
-		public void PolicyBuilder_Build_WithoutSetConfigurator_ThrowsInvalidOperationException()
+		public void PolicyBuilder_Build_Directly_ThrowsInvalidOperationException()
 		{
-			// Arrange: instantiate the builder directly, bypassing DI (SetConfigurator never called)
+			// Arrange: instantiate the builder directly, bypassing DI
 			var builder = new SomePolicyBuilder();
 
 			// Act & Assert
 			var ex = Assert.Throws<InvalidOperationException>(() => builder.Build());
 			Assert.That(ex!.Message, Does.Contain(nameof(SomePolicyBuilder)),
 				"Exception message should identify the concrete builder type.");
+			Assert.That(ex.Message, Does.Contain("IPolicy<"),
+				"Exception message should direct callers to resolve IPolicy<TBuilder>.");
 		}
 
 		[Test]
-		public void PolicyBuilder_Build_AfterSetConfigurator_ReturnsNonNullPolicy()
+		public void PolicyBuilder_ResolvedThroughDI_ReturnsNonNullPolicy()
 		{
-			// Arrange: wire up DI so SetConfigurator is called before Build()
+			// Arrange: resolve through DI so the proxy resolves the configurator per build
 			var services = new ServiceCollection();
 			services.AddPoliNorError(Assembly.GetExecutingAssembly());
 			var provider = services.BuildServiceProvider();
 
-			// Act: resolve IPolicy<SomePolicyBuilder> — this triggers SetConfigurator then Build()
+			// Act: resolve IPolicy<SomePolicyBuilder> — the proxy resolves the configurator and builds
 			var policy = provider.GetRequiredService<IPolicy<SomePolicyBuilder>>();
 
 			// Assert
@@ -251,20 +253,92 @@ namespace PoliNorError.Extensions.DependencyInjection.Tests
 		}
 
 		[Test]
-		public void AddPolicyRegistry_RegistryIsAlwaysSingleton()
+		public void AddPolicyRegistry_RegistryLifetimeMatchesPolicyLifetime()
+		{
+			// Arrange
+			var services = new ServiceCollection();
+			services.AddPoliNorError(Assembly.GetExecutingAssembly(), ServiceLifetime.Scoped);
+
+			// Act
+			services.AddPolicyRegistry(builder => builder.AddPolicy<TestPolicyBuilder>(), ServiceLifetime.Scoped);
+
+			// Assert - registry uses the same lifetime as the policies
+			var registryDescriptors = services.Where(d => d.ServiceType == typeof(IPolicyRegistry)).ToList();
+			Assert.That(registryDescriptors, Has.Count.EqualTo(1));
+			Assert.That(registryDescriptors[0].Lifetime, Is.EqualTo(ServiceLifetime.Scoped));
+		}
+
+		[Test]
+		public void AddPolicyRegistry_MixedLifetimes_Throws()
 		{
 			// Arrange
 			var services = new ServiceCollection();
 			services.AddPoliNorError(Assembly.GetExecutingAssembly());
 
-			// Act - call with different lifetimes
+			// Act & Assert
 			services.AddPolicyRegistry(builder => builder.AddPolicy<TestPolicyBuilder>(), ServiceLifetime.Transient);
-			services.AddPolicyRegistry(builder => builder.AddPolicy<AnotherPolicyBuilder>(), ServiceLifetime.Scoped);
 
-			// Assert - registry should be singleton and registered only once
-			var registryDescriptors = services.Where(d => d.ServiceType == typeof(IPolicyRegistry)).ToList();
-			Assert.That(registryDescriptors, Has.Count.EqualTo(1));
-			Assert.That(registryDescriptors[0].Lifetime, Is.EqualTo(ServiceLifetime.Singleton));
+			var ex = Assert.Throws<InvalidOperationException>(() =>
+				services.AddPolicyRegistry(builder => builder.AddPolicy<AnotherPolicyBuilder>(), ServiceLifetime.Scoped));
+
+			Assert.That(ex!.Message, Does.Contain("mixed"));
+		}
+
+		[Test]
+		public void ScopedPolicyRegistry_ResolvesInScope_AndFailsFromRoot()
+		{
+			// Arrange
+			var services = new ServiceCollection();
+			services.AddPoliNorError(Assembly.GetExecutingAssembly(), ServiceLifetime.Scoped);
+			services.AddPolicyRegistry(builder => builder.AddPolicy<TestPolicyBuilderA>(), ServiceLifetime.Scoped);
+
+			using var provider = services.BuildServiceProvider(
+				new ServiceProviderOptions { ValidateScopes = true });
+
+			// Act & Assert - scoped registry cannot be resolved from the root provider
+			Assert.Throws<InvalidOperationException>(() => provider.GetRequiredService<IPolicyRegistry>());
+
+			using var scope = provider.CreateScope();
+			var registry = scope.ServiceProvider.GetRequiredService<IPolicyRegistry>();
+			var policy = registry.GetPolicy<TestPolicyBuilderA>();
+
+			Assert.That(policy.PolicyName, Is.EqualTo("TestPolicyA"));
+		}
+
+		[Test]
+		public void AddPolicyRegistry_SingletonPolicy_WithScopedChain_ThrowsAtRegistration()
+		{
+			// Arrange
+			var services = new ServiceCollection();
+			services.AddPoliNorError(Assembly.GetExecutingAssembly(), ServiceLifetime.Scoped);
+
+			// Act & Assert
+			var ex = Assert.Throws<InvalidOperationException>(() =>
+				services.AddPolicyRegistry(builder => builder.AddPolicy<TestPolicyBuilderA>(), ServiceLifetime.Singleton));
+
+			Assert.That(ex!.Message, Does.Contain("Singleton"));
+			Assert.That(ex.Message, Does.Contain("Scoped"));
+		}
+
+		[Test]
+		public void AddPolicyRegistry_SingletonPolicy_WithScopedChainRegisteredLater_ThrowsAtFirstResolve()
+		{
+			// Arrange - registry registered before the scoped policy chain
+			var services = new ServiceCollection();
+			services.AddPolicyRegistry(builder => builder.AddPolicy<TestPolicyBuilderA>(), ServiceLifetime.Singleton);
+			services.AddPoliNorError(Assembly.GetExecutingAssembly(), ServiceLifetime.Scoped);
+
+			using var provider = services.BuildServiceProvider(
+				new ServiceProviderOptions { ValidateScopes = true });
+
+			var registry = provider.GetRequiredService<IPolicyRegistry>();
+
+			// Act & Assert
+			var ex = Assert.Throws<InvalidOperationException>(() =>
+				registry.GetPolicy<TestPolicyBuilderA>());
+
+			Assert.That(ex!.Message, Does.StartWith("Keyed policy '"));
+			Assert.That(ex.Message, Does.Not.Contain("Resolving keyed policy"));
 		}
 
 		[Test]

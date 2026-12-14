@@ -67,7 +67,11 @@ namespace KeyedPolicyDemo
 					},
 					ServiceLifetime.Singleton)
 
-				.BuildServiceProvider();
+				.BuildServiceProvider(new ServiceProviderOptions
+				{
+					ValidateScopes = true,
+					ValidateOnBuild = true
+				});
 #pragma warning restore S125 // Sections of code should not be commented out
 
 			var logger = serviceProvider.GetRequiredService<ILogger<Program>>();

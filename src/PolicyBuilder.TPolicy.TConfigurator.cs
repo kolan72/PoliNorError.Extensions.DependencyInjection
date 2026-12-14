@@ -7,6 +7,17 @@ namespace PoliNorError.Extensions.DependencyInjection
 	/// and satisfies the <see cref="IPolicyBuilder{TBuilder}"/> contract at the base-class level,
 	/// so concrete subclasses do not need to re-declare it.
 	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// The configurator is resolved per build through <see cref="IConfigurablePolicyBuilder"/>;
+	/// the builder stores no configurator state, so a builder shared across scopes cannot capture
+	/// or race on a scoped configurator.
+	/// </para>
+	/// <para>
+	/// Instances of builders derived from this class are produced by the DI pipeline. Resolve
+	/// <see cref="IPolicy{TBuilder}"/> instead of calling <see cref="Build"/> directly.
+	/// </para>
+	/// </remarks>
 	/// <typeparam name="TPolicy">The PoliNorError policy type to create, e.g. <c>RetryPolicy</c>.</typeparam>
 	/// <typeparam name="TConfigurator">
 	/// The <see cref="PolicyConfigurator{TPolicy}"/> subclass responsible for configuring the policy.
@@ -15,35 +26,30 @@ namespace PoliNorError.Extensions.DependencyInjection
 	/// The concrete builder type (self-referential CRTP parameter) that implements this base class.
 	/// </typeparam>
 	public abstract class PolicyBuilder<TPolicy, TConfigurator, TBuilder>
-		: ISetConfigurator, IPolicyBuilder<TBuilder>
+		: IConfigurablePolicyBuilder, IPolicyBuilder<TBuilder>
 		where TPolicy      : Policy, IPolicyBase
 		where TConfigurator: PolicyConfigurator<TPolicy>
 		where TBuilder     : PolicyBuilder<TPolicy, TConfigurator, TBuilder>
 	{
-		private TConfigurator? _configurator;
-
 		/// <summary>
-		/// Creates the policy via <see cref="CreatePolicy"/>, applies the configurator, and returns
-		/// the fully configured <see cref="IPolicyBase"/> instance.
+		/// Not supported for builders derived from this class.
 		/// </summary>
-		/// <returns>The configured policy.</returns>
+		/// <remarks>
+		/// A <see cref="PolicyBuilder{TPolicy,TConfigurator,TBuilder}"/>-derived builder needs a
+		/// configurator that is resolved from DI. Build through the DI pipeline by resolving
+		/// <see cref="IPolicy{TBuilder}"/>; the proxy resolves the configurator for the current
+		/// scope and applies it.
+		/// </remarks>
+		/// <returns>Never returns.</returns>
 		/// <exception cref="InvalidOperationException">
-		/// Thrown when <c>SetConfigurator</c> has not been called before <c>Build()</c>, which
-		/// typically means the builder was instantiated outside of the DI container.
+		/// Always thrown. The message identifies the concrete builder type and directs the caller
+		/// to resolve <see cref="IPolicy{TBuilder}"/> instead.
 		/// </exception>
 		public IPolicyBase Build()
 		{
-			if (_configurator is null)
-			{
-				throw new InvalidOperationException(
-					$"{GetType().Name} requires a configurator. " +
-					$"Ensure {GetType().Name} is registered via AddPoliNorError so that " +
-					"SetConfigurator is called before Build().");
-			}
-
-			var result = CreatePolicy();
-			_configurator.Configure(result);
-			return result;
+			throw new InvalidOperationException(
+				$"{GetType().Name} must be built through the DI pipeline. " +
+				$"Resolve IPolicy<{GetType().Name}> instead of calling Build() directly.");
 		}
 
 		/// <summary>
@@ -53,9 +59,12 @@ namespace PoliNorError.Extensions.DependencyInjection
 		/// <returns>A new, unconfigured <typeparamref name="TPolicy"/> instance.</returns>
 		protected abstract TPolicy CreatePolicy();
 
-		void ISetConfigurator.SetConfigurator(IServiceProvider serviceProvider)
+		IPolicyBase IConfigurablePolicyBuilder.BuildWithConfigurator(IServiceProvider serviceProvider)
 		{
-			_configurator = serviceProvider.GetRequiredService<TConfigurator>();
+			var configurator = serviceProvider.GetRequiredService<TConfigurator>();
+			var result = CreatePolicy();
+			configurator.Configure(result);
+			return result;
 		}
 	}
 }

@@ -1,5 +1,4 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using System;
 
 namespace PoliNorError.Extensions.DependencyInjection
@@ -14,19 +13,28 @@ namespace PoliNorError.Extensions.DependencyInjection
 		/// </summary>
 		/// <remarks>
 		/// <para>
-		/// This method registers the <see cref="IPolicyRegistry"/> as a singleton and
-		/// configures policies to be registered as keyed services with the specified lifetime.
+		/// This method registers the <see cref="IPolicyRegistry"/> with the same
+		/// <see cref="ServiceLifetime"/> as the policies configured through
+		/// <see cref="PolicyRegistryBuilder"/> and registers those policies as keyed services.
 		/// </para>
 		/// <para>
-		/// The <paramref name="lifetime"/> parameter should typically match the lifetime used
-		/// in AddPoliNorError to maintain consistency.
+		/// Because a single registry resolves all policies, every call to
+		/// <see cref="AddPolicyRegistry"/> for a given service collection must use the same lifetime;
+		/// mixing lifetimes throws an <see cref="InvalidOperationException"/>. When the policy chain
+		/// contains scoped services, register and resolve the registry as
+		/// <see cref="ServiceLifetime.Scoped"/> from within an <see cref="IServiceScope"/>.
+		/// </para>
+		/// <para>
+		/// The lifetime should match the lifetime used in <c>AddPoliNorError</c>. This registration is
+		/// not a substitute for <see cref="ServiceProviderOptions.ValidateScopes"/>: the policy-chain
+		/// guard is best-effort and covers only the direct builder/configurator links.
 		/// </para>
 		/// </remarks>
 		/// <param name="services">The <see cref="IServiceCollection"/> to add services to.</param>
 		/// <param name="configure">Action to configure which policies should be available in the registry.</param>
 		/// <param name="lifetime">
-		/// The <see cref="ServiceLifetime"/> for registered policies. Defaults to <see cref="ServiceLifetime.Transient"/>.
-		/// The registry itself is always registered as a singleton for efficiency.
+		/// The <see cref="ServiceLifetime"/> for the registry and its registered policies. Defaults to
+		/// <see cref="ServiceLifetime.Transient"/>.
 		/// </param>
 		/// <returns>The <see cref="IServiceCollection"/> for method chaining.</returns>
 		/// <example>
@@ -38,6 +46,10 @@ namespace PoliNorError.Extensions.DependencyInjection
 		///         ServiceLifetime.Scoped); // Match the lifetime from AddPoliNorError
 		/// </code>
 		/// </example>
+		/// <exception cref="InvalidOperationException">
+		/// Thrown when <see cref="IPolicyRegistry"/> is already registered with a different lifetime,
+		/// or when a <see cref="ServiceLifetime.Singleton"/> policy chain contains a scoped service.
+		/// </exception>
 		public static IServiceCollection AddPolicyRegistry(
 			this IServiceCollection services,
 			Action<PolicyRegistryBuilder> configure,
@@ -46,15 +58,31 @@ namespace PoliNorError.Extensions.DependencyInjection
 			ArgumentNullException.ThrowIfNull(services);
 			ArgumentNullException.ThrowIfNull(configure);
 
-			// Register the registry as singleton (idempotent - won't duplicate if called multiple times)
-			// Registry is a resolver, not state, so singleton is most efficient
-			services.TryAddSingleton<IPolicyRegistry, PolicyRegistry>();
+			AddRegistry(services, lifetime);
 
-			// Create the builder with the specified lifetime and configure policies
 			var builder = new PolicyRegistryBuilder(services, lifetime);
 			configure(builder);
 
 			return services;
+		}
+
+		private static void AddRegistry(IServiceCollection services, ServiceLifetime lifetime)
+		{
+			var existing = services.FirstOrDefault(d => d.ServiceType == typeof(IPolicyRegistry));
+
+			if (existing is null)
+			{
+				services.Add(new ServiceDescriptor(typeof(IPolicyRegistry), typeof(PolicyRegistry), lifetime));
+				return;
+			}
+
+			if (existing.Lifetime != lifetime)
+			{
+				throw new InvalidOperationException(
+					$"IPolicyRegistry is already registered as {existing.Lifetime} but AddPolicyRegistry was called with {lifetime}. " +
+					"A single registry cannot serve mixed policy lifetimes. " +
+					"Use the same lifetime for every AddPolicyRegistry call and match the lifetime passed to AddPoliNorError.");
+			}
 		}
 	}
 }

@@ -41,7 +41,11 @@ namespace PolicyRegistryDemo
 				.AddPolicyRegistry(registry => registry.AddPolicy<ThirdPolicyBuilder>())
 
 
-				.BuildServiceProvider();
+				.BuildServiceProvider(new ServiceProviderOptions
+				{
+					ValidateScopes = true,
+					ValidateOnBuild = true
+				});
 
 			var logger = serviceProvider.GetRequiredService<ILogger<Program>>();
 			logger.LogInformation("Application starting...");

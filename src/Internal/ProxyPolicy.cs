@@ -15,30 +15,31 @@
 		private readonly IPolicyBase _innerPolicy;
 
 		/// <summary>
-		/// Initialises a new <see cref="ProxyPolicy{TBuilder}"/> by optionally injecting a
-		/// configurator into the factory (when it implements <see cref="ISetConfigurator"/>),
-		/// then calling <see cref="IPolicyBuilder{TBuilder}.Build"/> to obtain the inner policy.
+		/// Initialises a new <see cref="ProxyPolicy{TBuilder}"/> by obtaining the inner policy from
+		/// the builder. When the builder implements <see cref="IConfigurablePolicyBuilder"/> the
+		/// configurator is resolved per build from <paramref name="serviceProvider"/> and applied;
+		/// otherwise the builder's <see cref="IPolicyBuilder{TBuilder}.Build"/> is called.
 		/// </summary>
 		/// <param name="factory">The builder that produces the inner policy.</param>
 		/// <param name="serviceProvider">
-		/// The DI service provider, used to resolve the configurator when the factory implements
-		/// <see cref="ISetConfigurator"/>.
+		/// The DI service provider used to resolve the configurator for the current scope when the
+		/// factory implements <see cref="IConfigurablePolicyBuilder"/>.
 		/// </param>
 		/// <exception cref="InvalidOperationException">
-		/// Thrown when <paramref name="factory"/>.<see cref="IPolicyBuilder{TBuilder}.Build"/>
-		/// returns <see langword="null"/>.
+		/// Thrown when the builder returns <see langword="null"/>.
 		/// </exception>
 		public ProxyPolicy(IPolicyBuilder<TBuilder> factory, IServiceProvider serviceProvider)
 		{
-			if (factory is ISetConfigurator configurable)
-			{
-				configurable.SetConfigurator(serviceProvider);
-			}
+			_innerPolicy = factory is IConfigurablePolicyBuilder configurable
+				? configurable.BuildWithConfigurator(serviceProvider)
+				: factory.Build();
 
-			_innerPolicy = factory.Build()
-				?? throw new InvalidOperationException(
+			if (_innerPolicy is null)
+			{
+				throw new InvalidOperationException(
 					$"{factory.GetType().Name}.Build() returned null. " +
 					"Build() must return a non-null IPolicyBase instance.");
+			}
 		}
 
 		public string PolicyName => _innerPolicy.PolicyName;

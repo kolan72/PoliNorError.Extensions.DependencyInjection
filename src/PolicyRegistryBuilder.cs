@@ -30,23 +30,33 @@ namespace PoliNorError.Extensions.DependencyInjection
 		/// </typeparam>
 		/// <returns>The <see cref="PolicyRegistryBuilder"/> for method chaining.</returns>
 		/// <remarks>
-		/// The policy is registered as a keyed service using the builder type as the key.
-		/// The lifetime is determined by the value passed to <see cref="ResilienceServiceCollectionExtensions.AddPolicyRegistry"/>.
+		/// <para>
+		/// The policy is registered as a keyed <see cref="IPolicyBase"/> service using the builder
+		/// type as the key. The lifetime is determined by the value passed to
+		/// <see cref="ResilienceServiceCollectionExtensions.AddPolicyRegistry"/>, and the registry
+		/// itself uses the same lifetime.
+		/// </para>
+		/// <para>
+		/// A <see cref="ServiceLifetime.Singleton"/> registration is validated at registration and
+		/// again at the first resolve, so a scoped link in the policy chain is rejected even when
+		/// <c>AddPoliNorError</c> is called afterwards.
+		/// </para>
 		/// </remarks>
-		public PolicyRegistryBuilder AddPolicy<TPolicyBuilder>() 
+		/// <exception cref="InvalidOperationException">
+		/// Thrown when the policy is registered as <c>Singleton</c> but the policy chain contains a
+		/// <c>Scoped</c> registration.
+		/// </exception>
+		public PolicyRegistryBuilder AddPolicy<TPolicyBuilder>()
 			where TPolicyBuilder : IPolicyBuilder<TPolicyBuilder>
 		{
-			// Register as keyed service with the configured lifetime
-			// Key is the builder type, service is resolved via IPolicy<TPolicyBuilder>
-			var descriptor = new ServiceDescriptor(
-				serviceType: typeof(IPolicyBase),
-				serviceKey: typeof(TPolicyBuilder),
-				factory: (sp, key) => sp.GetRequiredService<IPolicy<TPolicyBuilder>>(),
-				lifetime: _lifetime);
+			_services.Add(KeyedPolicyRegistration.CreateDescriptor<TPolicyBuilder>(
+				_services,
+				typeof(IPolicyBase),
+				typeof(TPolicyBuilder),
+				_lifetime,
+				sp => sp.GetRequiredService<IPolicy<TPolicyBuilder>>()));
 
-			_services.Add(descriptor);
-
-			return this; // Return 'this' for fluent chaining
+			return this;
 		}
 	}
 }

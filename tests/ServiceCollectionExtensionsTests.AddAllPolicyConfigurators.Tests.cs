@@ -21,8 +21,8 @@ namespace PoliNorError.Extensions.DependencyInjection.Tests
 			_services!.AddAllPolicyConfigurators(assembly);
 
 			// Assert
-			Assert.That(_services!, Has.Count.EqualTo(4),
-				"Should register 3 configurators: TestConfigurator, AnotherConfigurator, MultipleInterfaceConfigurator");
+			Assert.That(_services!, Has.Count.EqualTo(6),
+				"Should register 6 configurators: TestConfigurator, AnotherConfigurator, MultipleInterfaceConfigurator, FakeConfigurator, IntermediateConfigurator, TrackingConfigurator");
 
 			Assert.That(_services!.Any(s => s.ImplementationType == typeof(TestConfigurator)), Is.True);
 			Assert.That(_services!.Any(s => s.ImplementationType == typeof(AnotherConfigurator)), Is.True);
