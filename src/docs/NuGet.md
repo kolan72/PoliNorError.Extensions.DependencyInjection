@@ -139,7 +139,7 @@ public class Worker
   - Consumed only in your services.
   - A closed generic wrapper that represents a policy built by a specific builder.  
   - Resolved directly from DI, giving consumers a type-safe handle to the correct policy.  
-  - Internally backed by `ProxyPolicy<T>` which delegates to the builder’s `Build()` result.  
+  - Internally backed by `ProxyPolicy<T>` which delegates to the policy produced by the builder.
 ---
 
 **Automatic DI Registration**  
@@ -162,7 +162,7 @@ public class Worker
 1. You create builder classes that implement `IPolicyBuilder<TBuilder>`.  
 2. `AddPoliNorError` registers the open generic mapping `IPolicy<> -> ProxyPolicy<>`.  
 3. When a consumer requests `IPolicy<TBuilder>`, DI resolves `ProxyPolicy<TBuilder>`.  
-4. The proxy calls the builder’s `Build()` method to produce the actual policy.  
+4. The proxy asks the builder for the policy. For `PolicyBuilder<TPolicy, TConfigurator, TBuilder>`-derived builders, the configurator is resolved per build from the requesting scope and applied.
 5. All calls (`Handle`, `HandleAsync`, etc.) are delegated to the built policy.  
 
 ---
@@ -219,6 +219,8 @@ public class Worker
 
 ✅ **Use when:** you need multiple named variants of the same builder, config-driven policy selection, or ad-hoc policies.
 
+**Lifetime safety.** `Transient` is the safe default. A `Singleton` keyed policy is built once against the root provider, so every service in its chain must be singleton-compatible. The registration-time guard inspects the builder, the configurator and their direct constructor parameters, but it is best-effort and does not walk the whole dependency graph. Always enable `ServiceProviderOptions.ValidateScopes = true` (and preferably `ValidateOnBuild = true`) in the host — MEDI's scope validation remains the authoritative defence.
+
 ---
 
 ## 🗂 Policy Registry (`AddPolicyRegistry`)
@@ -257,6 +259,17 @@ public class Worker
 
 ✅ **Use when:** a consumer needs 5+ policies, or you need dynamic policy selection at runtime.
 
+**Lifetime match.** The registry is registered with the same `ServiceLifetime` you pass to `AddPolicyRegistry`; every call for a given service collection must use the same lifetime, otherwise an `InvalidOperationException` is thrown. When the policy chain contains scoped services, register and resolve the registry as `Scoped`:
+
+```csharp
+services
+	.AddPoliNorError(Assembly.GetExecutingAssembly(), ServiceLifetime.Scoped)
+	.AddPolicyRegistry(r => r.AddPolicy<SomePolicyBuilder>(), ServiceLifetime.Scoped);
+
+using var scope = provider.CreateScope();
+var registry = scope.ServiceProvider.GetRequiredService<IPolicyRegistry>();
+```
+
 ---
 
 ## 🔥 Advanced Usage: Separation of Concerns with Configurators and Builders
@@ -280,6 +293,8 @@ Inheritors of `PolicyConfigurator` are automatically resolved from DI.
 ### ✅ Inheriting from PolicyBuilder<TPolicy, TConfigurator, TBuilder>
 
 Create a subclass of `PolicyBuilder<TPolicy, TConfigurator, TBuilder>` and override the `CreatePolicy` method, where `TPolicy` is a policy from [PoliNorError](https://github.com/kolan72/PoliNorError) library, and `TConfigurator` inherits from `PolicyConfigurator<TPolicy>`. `TBuilder` is the concrete builder type itself (self-referential CRTP parameter).
+
+The configurator is resolved from DI once per build, for the scope that resolves the policy. Do not call `Build()` on a `PolicyBuilder<...>`-derived builder directly: resolve `IPolicy<TBuilder>` instead. This keeps a shared (for example, singleton) builder stateless and avoids capturing or racing on a scoped configurator.
 
 ---
 
@@ -364,5 +379,7 @@ public class AnotherPolicyBuilder : PolicyBuilder<RetryPolicy, RetryPolicyConfig
 ## 🏆 Samples
 
 See samples folder for concrete example.
+
+`LifetimeValidationDemo` is a self-checking sample that makes `ServiceProviderOptions.ValidateScopes` and `ValidateOnBuild` observable: it builds deliberately broken containers and reports the exact failures (build-time `AggregateException`, root-provider scope validation, captive singletons, guard/registry rejections). It exits with code `0` when every expected failure is observed.
 
 ---

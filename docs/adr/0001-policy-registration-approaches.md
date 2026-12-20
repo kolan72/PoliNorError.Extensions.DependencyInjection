@@ -339,3 +339,11 @@ These would complement, not replace, the existing patterns.
 - [Service Locator Anti-Pattern](https://freecontent.manning.com/hiding-the-service-locator-anti-pattern/)
 - [IHttpClientFactory Documentation](https://learn.microsoft.com/en-us/dotnet/architecture/microservices/implement-resilient-applications/use-httpclientfactory-to-implement-resilient-http-requests)
 - [MediatR Documentation](https://github.com/jbogard/MediatR)
+
+---
+
+## Amendment (2026-12-14): Lifetime hardening
+
+- `IPolicyRegistry` is no longer always a singleton. It is registered with the same `ServiceLifetime` passed to `AddPolicyRegistry`. Mixing lifetimes across calls for the same service collection throws. Resolve the registry from a scope when the policy chain contains scoped services.
+- `PolicyBuilder<TPolicy, TConfigurator, TBuilder>` no longer stores the configurator. The configurator is resolved per build from the requesting scope through an internal seam, so a shared builder cannot capture or race on a scoped configurator. Calling `Build()` on such builders throws; resolve `IPolicy<TBuilder>` instead.
+- `KeyedPolicyLifetimeGuard` is applied to both keyed policies and the registry. It inspects the builder, `IPolicy<TBuilder>`, the configurator (including intermediate base classes) and their direct constructor parameters. It is best-effort: transitive links, factory registrations and opaque factories are not walked. `ServiceProviderOptions.ValidateScopes` remains the authoritative defence.
